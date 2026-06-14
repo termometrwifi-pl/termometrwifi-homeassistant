@@ -40,7 +40,11 @@ PLATFORMS: list[Platform] = [
 # Pliki frontendu serwowane z integracji (auto-rejestrowane jako zasoby — bez ręcznego dodawania URL):
 #  - karty Lovelace (ładowane na wszystkich dashboardach): wędzarnia + kocioł CO,
 #  - vendorowane widgety z aplikacji (wygląd 1:1; karty doładowują je na żądanie).
-CARD_FILENAMES = ("termometrwifi-smoker-card.js", "termometrwifi-piec-card.js")
+CARD_FILENAMES = (
+    "termometrwifi-smoker-card.js",
+    "termometrwifi-piec-card.js",
+    "termometrwifi-piec-local-card.js",
+)
 WIDGET_FILENAMES = ("widget-smoker.js", "widget-piec.js")
 
 

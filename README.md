@@ -97,6 +97,37 @@ Dane czyta z surowych sensorów sterownika (encje per-topic, mapowane po sufiksi
 Sterowanie (nastawa, tryb letni, dorzucenie paliwa) publikuje przez usługę `termometrwifi.send_command`.
 Po instalacji może być konieczne **odświeżenie przeglądarki** (Ctrl+F5), żeby HA wczytał nowy zasób.
 
+## Karta Lovelace „Kocioł CO" — wariant LOKALNY (broker 2, bez chmury)
+
+Ten sam wygląd **1:1** co karta chmurowa powyżej, ale dane i sterowanie idą **wyłącznie przez lokalny
+broker MQTT** (firmware piecv2 publikuje go jako „Broker 2 (HA)"). Nie wymaga backendu termometrwifi.pl.
+
+```yaml
+type: custom:termometrwifi-piec-local-card
+# Wszystkie pola opcjonalne — domyślne wartości pasują do firmware piecv2:
+status_topic: piec/status            # JSON pełnego stanu kotła
+availability_topic: piec/availability # online / offline (LWT)
+cmd_prefix: piec/cmd                  # prefiks komend (nastawa, tryb letni, paliwo)
+accent_color: "#F97316"
+title: Kocioł CO
+history_size: 60
+```
+
+**Wymagania:**
+- Integracja **MQTT** w HA (*Ustawienia → Urządzenia i usługi → MQTT*) wskazująca na ten sam lokalny
+  broker (np. Mosquitto), na który firmware pieca wysyła jako Broker 2.
+- W firmware pieca skonfigurowany Broker 2 (HA) — adres lokalnego brokera.
+
+**Jak to działa:** karta subskrybuje przez HA WebSocket temat `piec/status` (jeden JSON ze wszystkimi
+wartościami) oraz `piec/availability`, mapuje pola JSON na wirtualne topiki widgetu (1:1 z widokiem
+chmurowym) i renderuje ten sam `widget-piec.js`. Komendy (nastawa CO, tryb letni, koszt/dosypanie
+paliwa) publikuje usługą `mqtt.publish` na `piec/cmd/<...>` — bezpośrednio na lokalny broker. Firmware
+obsługuje te same komendy na `piec/cmd/#` zarówno z brokera 1, jak i 2.
+
+> Uwaga: firmware tworzy też encje HA automatycznie przez MQTT Discovery (`homeassistant/.../config`),
+> więc niezależnie od karty masz w HA gotowe sensory/sterowanie kotła. Karta lokalna daje pełny widok
+> hydrauliczny 1:1 jak w aplikacji.
+
 ## Cykle, analiza AI i zdjęcia
 
 Integracja pobiera ostatnie cykle (`GET /ha/runs`): program, czasy, status, **analizę AI** (`ai_feedback`)
