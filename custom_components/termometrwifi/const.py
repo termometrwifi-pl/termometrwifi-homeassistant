@@ -13,7 +13,10 @@ CONF_WEATHER_HUMIDITY = "weather_humidity_entity"
 CONF_WEATHER_WIND = "weather_wind_entity"
 WEATHER_PUSH_INTERVAL = 600  # sekundy — jak często wysyłać lokalną pogodę do backendu
 
-DEFAULT_BASE_URL = "https://termometrwifi.pl/wp-json/iot/v1"
+# Standalone API (api.termometrwifi.pl) — endpointy /ha/* bez WordPressa/wtyczki.
+# Klient dokleja "/ha/...", więc base to goła subdomena. Stare instalacje z base_url
+# wskazującym na .../wp-json/iot/v1 muszą zaktualizować adres (wtyczka WP idzie do wyłączenia).
+DEFAULT_BASE_URL = "https://api.termometrwifi.pl"
 DEFAULT_SCAN_INTERVAL = 30  # sekundy — backstop; bieżące zmiany przychodzą realtime (MQTT-WS)
 MIN_SCAN_INTERVAL = 10
 
