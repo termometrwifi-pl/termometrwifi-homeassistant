@@ -14,7 +14,6 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import TermometrWifiClient
 from .const import (
     CONF_API_KEY,
-    CONF_BASE_URL,
     CONF_SCAN_INTERVAL,
     DEFAULT_BASE_URL,
     DEFAULT_SCAN_INTERVAL,
@@ -163,9 +162,12 @@ async def _async_register_lovelace_resource(
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Konfiguruje wpis: tworzy klienta + coordinator i ładuje platformy."""
+    # base_url nie jest konfigurowalny przez usera — zawsze bierzemy aktualny
+    # DEFAULT_BASE_URL, więc żadna instalacja nie utknie na starym adresie API,
+    # nawet gdyby migracja się nie wykonała lub adres zmienił się w przyszłości.
     client = TermometrWifiClient(
         async_get_clientsession(hass),
-        entry.data.get(CONF_BASE_URL, DEFAULT_BASE_URL),
+        DEFAULT_BASE_URL,
         entry.data[CONF_API_KEY],
     )
     scan_interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
