@@ -39,6 +39,12 @@ class TermometrWifiRealtime:
         self._coordinator = coordinator
         self._mqttc = None
         self._topics: list[str] = []
+        # Prefiks topiku -> NUMER SERYJNY. Sztuka po nowym provisioningu nadaje pod adresem
+        # `<numer>_<litera>_<keyfrag>`, a encje w HA są kluczowane numerem (tak zwraca /ha/devices).
+        # Bez tej mapy wiadomości z takiej sztuki trafiałyby pod nieznany klucz i realtime dla niej
+        # milczał. Flota bez adresu ma prefiks równy numerowi, więc mapa jest wtedy pusta i nic
+        # się nie zmienia.
+        self._sn_by_prefix: dict[str, str] = {}
         self._stopping = False
         self._cancel_refresh = None
         self._cancel_retry = None
@@ -101,6 +107,8 @@ class TermometrWifiRealtime:
         port = parsed.port or (443 if secure else 80)
         path = parsed.path or "/mqtt"
         self._topics = list(creds.get("topics") or [])
+        raw_map = creds.get("sn_map") or {}
+        self._sn_by_prefix = {str(k): str(v) for k, v in raw_map.items()} if isinstance(raw_map, dict) else {}
 
         client_id = f"ha-{int(time.time() * 1000) & 0xFFFFFF}"
         username = creds.get("username")
@@ -176,9 +184,12 @@ class TermometrWifiRealtime:
             payload = msg.payload.decode("utf-8", "replace")
         except Exception:  # noqa: BLE001
             return
-        sn, _, suffix = topic.partition("/")
+        prefix, _, suffix = topic.partition("/")
         if not suffix:
             return
+        # Adres jest nazwą strumienia, numer — tożsamością urządzenia. Na zewnątrz integracji
+        # (encje, atrybuty, logi) wychodzi wyłącznie numer.
+        sn = self._sn_by_prefix.get(prefix, prefix)
         # realtime_update jest @callback (sync) — add_job uruchomi go bezpiecznie w pętli HA.
         self._hass.add_job(self._coordinator.realtime_update, sn, suffix, payload)
 
