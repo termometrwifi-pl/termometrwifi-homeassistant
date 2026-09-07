@@ -1,6 +1,7 @@
 """Wspólne helpery encji TermometrWifi."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from homeassistant.helpers.entity import DeviceInfo
@@ -22,13 +23,23 @@ def device_info(coordinator, sn: str) -> DeviceInfo:
 
 
 def friendly_name(suffix: str) -> str:
-    """Topic suffix → czytelna nazwa encji (np. 'PUB/KOMORA' → 'Komora')."""
+    """Topic suffix → czytelna nazwa encji (np. 'PUB/KOMORA' → 'Komora').
+
+    Firmware nazywa topiki camelCase-em (`SUB/tempZbiornik`, `SUB/czasRozgrzewania`),
+    a samo `.title()` sklejało z tego „Tempzbiornik" — słowo, którego nikt nie przeczyta
+    na liście encji. Rozcinamy więc granicę mała→wielka litera, zanim złożymy nazwę.
+
+    Cięcie wymaga DWÓCH znaków przed granicą i to jest cała ochrona przed rozbiciem
+    nazw, które camelCase-em nie są: `kWh` zostaje w całości (przed `W` stoi samo `k`),
+    a `KOMORA` nie rozsypuje się na litery, bo znak przed granicą musi być mały.
+    """
     s = suffix
     for prefix in ("PUB/", "SUB/", "pub/", "sub/"):
         if s.startswith(prefix):
             s = s[len(prefix):]
             break
     s = s.replace("/", " ").replace("_", " ").strip()
+    s = re.sub(r"(?<=\w[a-z0-9])(?=[A-Z])", " ", s)
     return s.title() if s else suffix
 
 

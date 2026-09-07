@@ -52,6 +52,13 @@ _SMOKER_HANDLED = {s[0].lower() for s in SMOKER_SENSORS} | {
 # segmencie, bez wielkości liter (np. "ping", "PUB/ping").
 _SKIP_LAST_SEGMENTS = {"ping"}
 
+# Kandydaci parowania (`SUB/found/<typ>/<sn>`) — sterownik ogłasza nimi moduły, KTÓRE WIDZI
+# w eterze, a nie te, z którymi pracuje. Topik pojawia się i znika wraz z zasięgiem obcego
+# licznika sąsiada, a payload to JSON {"rssi":…,"allow":…}. Encja z tego byłaby migającym
+# śmieciem o nazwie cudzego numeru; parowanie robi się w aplikacji. Wiązanie (`…/link`)
+# zostaje — to realny stan współpracy z modułem.
+_SKIP_PATH_PARTS = ("found/",)
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
@@ -81,6 +88,9 @@ async def async_setup_entry(
                 for suffix in values:
                     if suffix.rsplit("/", 1)[-1].lower() in _SKIP_LAST_SEGMENTS:
                         continue  # pomijamy techniczne topiki (np. ping) — nie pokazujemy ich
+                    low = suffix.lower()
+                    if any(part in low for part in _SKIP_PATH_PARTS):
+                        continue
                     uid = f"{sn}::raw::{suffix}"
                     if uid in known:
                         continue
