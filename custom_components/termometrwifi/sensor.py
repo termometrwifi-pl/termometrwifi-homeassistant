@@ -52,11 +52,16 @@ _SMOKER_HANDLED = {s[0].lower() for s in SMOKER_SENSORS} | {
 # segmencie, bez wielkości liter (np. "ping", "PUB/ping").
 _SKIP_LAST_SEGMENTS = {"ping"}
 
-# Kandydaci parowania (`SUB/found/<typ>/<sn>`) — sterownik ogłasza nimi moduły, KTÓRE WIDZI
-# w eterze, a nie te, z którymi pracuje. Topik pojawia się i znika wraz z zasięgiem obcego
-# licznika sąsiada, a payload to JSON {"rssi":…,"allow":…}. Encja z tego byłaby migającym
-# śmieciem o nazwie cudzego numeru; parowanie robi się w aplikacji. Wiązanie (`…/link`)
-# zostaje — to realny stan współpracy z modułem.
+# Kandydaci parowania — sterownik ogłasza nimi moduły, KTÓRE WIDZI w eterze, a nie te,
+# z którymi pracuje. Topik pojawia się i znika wraz z zasięgiem obcego licznika sąsiada,
+# a payload to JSON {"rssi":…,"allow":…}. Encja z tego byłaby migającym śmieciem o nazwie
+# cudzego numeru; parowanie robi się w aplikacji. Wiązanie (`…/link`) zostaje — to realny
+# stan współpracy z modułem.
+#
+# Dopasowanie jest po fragmencie ścieżki, bo obie linie destylacyjne nazywają to inaczej:
+# `kolumna` publikuje płasko (`found/meter/<sn>`), a `kolumna-now` w drzewie stanu
+# (`SUB/found/meter/<sn>`). Stara kolumna miała więc te encje już wcześniej i po tej
+# zmianie ich nie dostanie — to jest zamierzone, z tego samego powodu.
 _SKIP_PATH_PARTS = ("found/",)
 
 
