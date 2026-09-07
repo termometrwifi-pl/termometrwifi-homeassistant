@@ -58,10 +58,11 @@ _SKIP_LAST_SEGMENTS = {"ping"}
 # cudzego numeru; parowanie robi się w aplikacji. Wiązanie (`…/link`) zostaje — to realny
 # stan współpracy z modułem.
 #
-# Dopasowanie jest po fragmencie ścieżki, bo obie linie destylacyjne nazywają to inaczej:
-# `kolumna` publikuje płasko (`found/meter/<sn>`), a `kolumna-now` w drzewie stanu
-# (`SUB/found/meter/<sn>`). Stara kolumna miała więc te encje już wcześniej i po tej
-# zmianie ich nie dostanie — to jest zamierzone, z tego samego powodu.
+# Dopasowanie jest po fragmencie ścieżki, bo obie linie destylacyjne nazwałyby to inaczej:
+# `kolumna` płasko (`found/meter/<sn>`), `kolumna-now` w drzewie stanu (`SUB/found/meter/<sn>`).
+# W praktyce dotyczy to wyłącznie `kolumna-now`: stara kolumna nie ma licznika ani pompy,
+# a `types: ['meter','pump']` w jej profilu to pozostałość kontraktu. Sprawdzone 07.09.2026
+# na wszystkich 7 sztukach tej linii widocznych w snapshocie — zero `found/`, zero `/link`.
 _SKIP_PATH_PARTS = ("found/",)
 
 
