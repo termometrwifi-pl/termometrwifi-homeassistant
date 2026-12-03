@@ -28,6 +28,8 @@ LINE = {
         {"klucz": "praca", "nazwa": "Stan pracy", "rodzaj": "lista", "wartosci": ["koniec", "praca", "stop"]},
         {"klucz": "rssi", "nazwa": "Sygnał WiFi", "jednostka": "dBm", "rodzaj": "liczba"},
         {"klucz": "alarm", "nazwa": "Kod alarmu", "rodzaj": "liczba"},
+        {"klucz": "pytanie", "nazwa": "Pytanie wędzarni", "rodzaj": "lista", "wartosci": ["plus30"]},
+        {"klucz": "uptime_s", "nazwa": "Czas pracy wędzarni", "jednostka": "s", "rodzaj": "liczba", "kategoria": "diagnostyka"},
     ],
     "nastawy": [
         {"klucz": "TDM", "nazwa": "Cel komory", "jednostka": "°C", "rodzaj": "liczba", "min": 0, "max": 100,
@@ -36,6 +38,8 @@ LINE = {
         {"klucz": "PROG", "nazwa": "Program", "rodzaj": "tekst", "opcje": ["MANUAL", "SZYNKA"], "poziom": "sterowanie"},
         {"klucz": "proces", "nazwa": "Typ procesu", "rodzaj": "lista", "wartosci": [1, 2], "poziom": "sterowanie"},
         {"klucz": "Czas", "nazwa": "Timer", "rodzaj": "tekst", "poziom": "sterowanie"},
+        {"klucz": "KTD", "nazwa": "Kalibracja komory", "jednostka": "°C", "rodzaj": "liczba", "min": -10, "max": 10,
+         "poziom": "sterowanie", "kategoria": "konfiguracja"},
         {"klucz": "lang", "nazwa": "Język ekranu", "rodzaj": "tekst", "opcje": ["PL", "EN"], "poziom": "restart"},
     ],
     "akcje": [
@@ -43,6 +47,9 @@ LINE = {
         {"klucz": "przedluz", "nazwa": "Przedłuż", "wartosci": ["15", "30"], "poziom": "sterowanie"},
         {"klucz": "potwierdz", "nazwa": "Potwierdź alarm", "wartosci": ["40", "42"], "z_pola": "alarm",
          "poziom": "sterowanie"},
+        {"klucz": "odpowiedz", "nazwa": "Odpowiedź", "wartosci": ["TAK", "NIE"], "gdy_pole": "pytanie",
+         "etykiety": {"TAK": "Odpowiedz: tak", "NIE": "Odpowiedz: nie"}, "poziom": "sterowanie"},
+        {"klucz": "autotune", "nazwa": "Strojenie PID", "kategoria": "konfiguracja", "poziom": "sterowanie"},
         {"klucz": "pauza", "nazwa": "Pauza", "wartosci": ["0", "1"], "poziom": "sterowanie",
          "etykiety": {"1": "Pauza", "0": "Wznów po pauzie"}},
         {"klucz": "reset", "nazwa": "Restart urządzenia", "poziom": "restart"},
@@ -51,6 +58,7 @@ LINE = {
     "sprzet": [
         {"klucz": "heater_kw", "nazwa": "Moc grzałki", "jednostka": "kW", "min": 0, "max": 20},
         {"klucz": "smoke_gen_type", "nazwa": "Typ dymogeneratora", "wybor": ["a", "b"]},
+        {"klucz": "insulated", "nazwa": "Izolacja termiczna", "min": 0, "max": 1, "krok": 1},
     ],
     "teksty": {"stop": "Zatrzymana", "praca": "Praca", "MANUAL": "Ręczny", "1": "Rektyfikacja", "2": "Wznowienie"},
 }
@@ -60,7 +68,8 @@ VIEW = {
     "presence": {"status": "online"},
     "fw": "2.2.21",
     "state": "MANUAL",
-    "fields": {"chamber": 63.5, "heater": True, "ch1_alarm": False, "praca": "stop", "rssi": -61, "alarm": 0},
+    "fields": {"chamber": 63.5, "heater": True, "ch1_alarm": False, "praca": "stop", "rssi": -61, "alarm": 0, "pytanie": None,
+               "uptime_s": 120},
     "settings": {"TDM": 70, "LED": False, "PROG": "MANUAL", "proces": 1, "Czas": "00:30", "lang": "PL"},
 }
 
@@ -100,7 +109,7 @@ def api(stream_events: list[tuple[str, str | None, Any]]) -> Generator[dict[str,
     mocks = {
         "description": AsyncMock(return_value=[deepcopy(LINE)]),
         "devices": AsyncMock(return_value=[deepcopy(DEVICE)]),
-        "hardware": AsyncMock(return_value={"heater_kw": 3.0, "smoke_gen_type": "a"}),
+        "hardware": AsyncMock(return_value={"heater_kw": 3.0, "smoke_gen_type": "a", "insulated": 1}),
         "command": AsyncMock(return_value={"ok": True, "wynik": {"status": "wykonano"}}),
         "set_hardware": AsyncMock(return_value=4.5),
         "post_weather": AsyncMock(return_value=1),

@@ -66,6 +66,21 @@ def level_category(level: str | None) -> EntityCategory | None:
     return None if level in (None, LEVEL_CONTROL) else EntityCategory.CONFIG
 
 
+def entity_category(item: dict[str, Any]) -> EntityCategory | None:
+    """Kategoria z opisu linii (`kategoria`: konfiguracja / diagnostyka); bez niej wg poziomu komendy."""
+    match item.get("kategoria"):
+        case "konfiguracja":
+            return EntityCategory.CONFIG
+        case "diagnostyka":
+            return EntityCategory.DIAGNOSTIC
+    return level_category(item.get("poziom"))
+
+
+def is_toggle_hardware(item: dict[str, Any]) -> bool:
+    """Parametr sprzętu 0/1 (np. izolacja termiczna) to przełącznik, nie liczba."""
+    return not item.get("wybor") and item.get("min") == 0 and item.get("max") == 1 and item.get("krok") == 1
+
+
 def level_default_enabled(level: str | None) -> bool:
     """Reset WiFi i fabryczny (niszczące) są domyślnie wyłączone w rejestrze encji."""
     return level != LEVEL_DESTRUCTIVE

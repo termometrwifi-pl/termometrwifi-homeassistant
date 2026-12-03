@@ -94,6 +94,43 @@ async def test_rejected_command_raises_with_reason(hass: HomeAssistant, entry: M
         )
 
 
+async def test_categories_from_description(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    registry = er.async_get(hass)
+    cat = lambda dom, uid: registry.async_get(entity_id(hass, dom, uid)).entity_category  # noqa: E731
+    assert cat("number", "nastawa_KTD").value == "config"  # kalibracja - konfiguracja, nie pulpit
+    assert cat("number", "nastawa_TDM") is None  # cel komory zostaje na pulpicie
+    assert cat("sensor", "pole_uptime_s").value == "diagnostic"
+    assert cat("button", "akcja_autotune").value == "config"
+
+
+async def test_two_state_hardware_is_switch(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(entity_id(hass, "switch", "sprzet_insulated")).state == "on"
+    assert er.async_get(hass).async_get_entity_id("number", "termometrwifi", f"{SN}_sprzet_insulated") is None
+    await hass.services.async_call("switch", "turn_off", {"entity_id": entity_id(hass, "switch", "sprzet_insulated")}, blocking=True)
+    api["set_hardware"].assert_awaited_with(SN, "insulated", 0)
+
+
+async def test_answer_buttons_inactive_without_question(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(entity_id(hass, "button", "akcja_odpowiedz_TAK")).state == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "stream_events",
+    [[("widok", "5-3", {"sn": SN, "widok": {**VIEW, "fields": {**VIEW["fields"], "pytanie": "plus30"}}})]],
+)
+async def test_answer_buttons_active_with_question(
+    hass: HomeAssistant, entry: MockConfigEntry, api: dict, stream_events: list
+) -> None:
+    await setup(hass, entry)
+    state = hass.states.get(entity_id(hass, "button", "akcja_odpowiedz_TAK"))
+    assert state.state != "unavailable"
+    await hass.services.async_call("button", "press", {"entity_id": state.entity_id}, blocking=True)
+    api["command"].assert_awaited_with(SN, "odpowiedz", "TAK")
+
+
 async def test_labels_for_action_values(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
     await setup(hass, entry)
     assert hass.states.get(entity_id(hass, "button", "akcja_pauza_0")).attributes["friendly_name"].endswith("Wznów po pauzie")

@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import TwfConfigEntry, TwfCoordinator
-from .entity import TwfEntity, level_category, level_default_enabled, setup_platform
+from .entity import TwfEntity, entity_category, level_default_enabled, setup_platform
 
 
 class TwfActionButton(TwfEntity, ButtonEntity):
@@ -34,7 +34,8 @@ class TwfActionButton(TwfEntity, ButtonEntity):
         self._action = action["klucz"]
         self._payload = payload
         level = action.get("poziom")
-        self._attr_entity_category = level_category(level)
+        self._attr_entity_category = entity_category(action)
+        self._when_field: str | None = action.get("gdy_pole")
         self._attr_entity_registry_enabled_default = bool(label) and level_default_enabled(level)
         if action["klucz"] == "reset":
             self._attr_device_class = ButtonDeviceClass.RESTART
@@ -51,7 +52,19 @@ class TwfActionButton(TwfEntity, ButtonEntity):
     def available(self) -> bool:
         if not super().available:
             return False
-        return self._live_payload() is not None if self._from_field else True
+        if self._from_field:
+            return self._live_payload() is not None
+        if self._when_field:  # np. odpowiedź tak/nie tylko, gdy wędzarnia o coś pyta
+            return (self.view.get("fields") or {}).get(self._when_field) is not None
+        return True
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Treść pytania wędzarni przy przyciskach odpowiedzi - widać, na co się odpowiada."""
+        if not self._when_field:
+            return None
+        value = (self.view.get("fields") or {}).get(self._when_field)
+        return None if value is None else {"pytanie": self.coordinator.text(self.sn, value)}
 
     async def async_press(self) -> None:
         payload = self._payload

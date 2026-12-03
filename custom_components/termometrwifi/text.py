@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import TwfConfigEntry, TwfCoordinator
-from .entity import TwfEntity, level_category, level_default_enabled, setup_platform
+from .entity import TwfEntity, entity_category, level_default_enabled, setup_platform
 
 
 class TwfSettingText(TwfEntity, TextEntity):
@@ -21,7 +21,7 @@ class TwfSettingText(TwfEntity, TextEntity):
     def __init__(self, coordinator: TwfCoordinator, sn: str, setting: dict[str, Any]) -> None:
         super().__init__(coordinator, sn, "nastawa", setting["klucz"], setting.get("nazwa"))
         level = setting.get("poziom")
-        self._attr_entity_category = level_category(level)
+        self._attr_entity_category = entity_category(setting)
         self._attr_entity_registry_enabled_default = bool(setting.get("nazwa")) and level_default_enabled(level)
 
     @property

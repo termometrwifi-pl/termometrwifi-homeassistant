@@ -9,7 +9,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import TwfConfigEntry, TwfCoordinator
-from .entity import TwfEntity, level_category, level_default_enabled, setup_platform
+from .entity import TwfEntity, entity_category, is_toggle_hardware, level_default_enabled, setup_platform
 
 NO_LIMIT = 1_000_000  # nastawa bez granicy w opisie linii (np. czasy programu własnego)
 
@@ -31,7 +31,7 @@ class TwfSettingNumber(TwfEntity, NumberEntity):
     def __init__(self, coordinator: TwfCoordinator, sn: str, setting: dict[str, Any]) -> None:
         super().__init__(coordinator, sn, "nastawa", setting["klucz"], setting.get("nazwa"))
         level = setting.get("poziom")
-        self._attr_entity_category = level_category(level)
+        self._attr_entity_category = entity_category(setting)
         self._attr_entity_registry_enabled_default = bool(setting.get("nazwa")) and level_default_enabled(level)
         unit = setting.get("jednostka") or None
         self._attr_native_unit_of_measurement = unit
@@ -77,7 +77,11 @@ def build(coordinator: TwfCoordinator, sn: str) -> list[TwfEntity]:
     entities: list[TwfEntity] = [
         TwfSettingNumber(coordinator, sn, s) for s in line.get("nastawy", []) if s["rodzaj"] == "liczba"
     ]
-    entities += [TwfHardwareNumber(coordinator, sn, h) for h in line.get("sprzet", []) if not h.get("wybor")]
+    entities += [
+        TwfHardwareNumber(coordinator, sn, h)
+        for h in line.get("sprzet", [])
+        if not h.get("wybor") and not is_toggle_hardware(h)
+    ]
     return entities
 
 

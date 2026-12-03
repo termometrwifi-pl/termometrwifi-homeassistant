@@ -20,6 +20,8 @@ class TwfFlagSensor(TwfEntity, BinarySensorEntity):
         self._attr_entity_registry_enabled_default = bool(field.get("nazwa"))
         if "alarm" in field["klucz"]:
             self._attr_device_class = BinarySensorDeviceClass.PROBLEM
+        if field.get("kategoria") == "diagnostyka":
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
     def is_on(self) -> bool | None:

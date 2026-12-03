@@ -36,7 +36,7 @@ class TwfFieldSensor(TwfEntity, SensorEntity):
         super().__init__(coordinator, sn, "pole", field["klucz"], field.get("nazwa"))
         self._kind = field["rodzaj"]
         self._attr_entity_registry_enabled_default = bool(field.get("nazwa"))
-        if field["klucz"] in DIAGNOSTIC_KEYS:
+        if field["klucz"] in DIAGNOSTIC_KEYS or field.get("kategoria") == "diagnostyka":
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
         if self._kind == "liczba":
             unit = field.get("jednostka") or None
