@@ -18,8 +18,9 @@ class TwfEntity(CoordinatorEntity[TwfCoordinator]):
     """Encja jednej pozycji opisu linii (pole, nastawa, akcja, sprzęt) jednej sztuki."""
 
     _attr_has_entity_name = True
-    # Sterowanie (number, select, switch, button, text) działa tylko na osiągalnej sztuce.
-    requires_presence = False
+    # Odczyty i sterowanie są dostępne tylko, gdy sztuka jest osiągalna: ostatnia znana wartość offline wprowadza w błąd
+    # (komora „78 °C” przy wyłączonej wędzarni). Wyjątek: łączność i wersja firmware (requires_presence = False).
+    requires_presence = True
 
     def __init__(self, coordinator: TwfCoordinator, sn: str, kind: str, key: str, name: str | None) -> None:
         super().__init__(coordinator)

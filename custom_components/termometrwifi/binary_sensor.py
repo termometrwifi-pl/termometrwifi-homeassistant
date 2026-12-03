@@ -32,6 +32,7 @@ class TwfConnectivity(TwfEntity, BinarySensorEntity):
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    requires_presence = False  # pokazuje właśnie brak łączności
 
     def __init__(self, coordinator: TwfCoordinator, sn: str) -> None:
         super().__init__(coordinator, sn, "lacznosc", "presence", "Łączność")

@@ -71,6 +71,7 @@ class TwfFirmwareSensor(TwfEntity, SensorEntity):
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
+    requires_presence = False  # wersja jest znana także offline
 
     def __init__(self, coordinator: TwfCoordinator, sn: str) -> None:
         super().__init__(coordinator, sn, "wersja", "fw", "Wersja firmware")

@@ -110,7 +110,9 @@ async def test_view_from_stream_updates_state(hass: HomeAssistant, entry: MockCo
 async def test_controls_unavailable_when_offline(hass: HomeAssistant, entry: MockConfigEntry, api: dict, stream_events: list) -> None:
     await setup(hass, entry)
     assert hass.states.get(entity_id(hass, "number", "nastawa_TDM")).state == "unavailable"
-    assert hass.states.get(entity_id(hass, "sensor", "pole_chamber")).state == "63.5"  # odczyt zostaje (ostatnia wartość)
+    # offline: odczyty też niedostępne (ostatnia wartość wprowadzałaby w błąd), tylko łączność mówi „off”
+    assert hass.states.get(entity_id(hass, "sensor", "pole_chamber")).state == "unavailable"
+    assert hass.states.get(entity_id(hass, "binary_sensor", "flaga_heater")).state == "unavailable"
     assert hass.states.get(entity_id(hass, "binary_sensor", "lacznosc_presence")).state == "off"
 
 
