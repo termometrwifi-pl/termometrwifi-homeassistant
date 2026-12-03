@@ -1,60 +1,46 @@
-"""Przełącznik światła wędzarni (PUB/LED ↔ SUB/LED, 1/0)."""
+"""Przełączniki: nastawy włącz/wyłącz (światło, tryby, opcje sterownika)."""
 from __future__ import annotations
 
-from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from typing import Any
+
+from homeassistant.components.switch import SwitchEntity
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, SMOKER_SWITCH
-from .coordinator import TermometrWifiCoordinator
-from .entity import TermometrWifiSmokerEntity, is_smoker, resolve_suffix, to_number
+from .coordinator import TwfConfigEntry, TwfCoordinator
+from .entity import TwfEntity, level_category, level_default_enabled, setup_platform
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
-) -> None:
-    coordinator: TermometrWifiCoordinator = hass.data[DOMAIN][entry.entry_id]
-    known: set[str] = set()
-    read_s, write_s, key, name = SMOKER_SWITCH
+class TwfSettingSwitch(TwfEntity, SwitchEntity):
+    """Nastawa o rodzaju wl_wyl: komenda 1 albo 0."""
 
-    @callback
-    def _discover() -> None:
-        new: list[SmokerLightSwitch] = []
-        for sn, dev in (coordinator.data or {}).get("devices", {}).items():
-            values = dev.get("values") or {}
-            if not is_smoker(values) or resolve_suffix(values, read_s) is None:
-                continue
-            uid = f"{sn}::sw::{key}"
-            if uid in known:
-                continue
-            known.add(uid)
-            new.append(SmokerLightSwitch(coordinator, sn, key, read_s, write_s, name))
-        if new:
-            async_add_entities(new)
+    requires_presence = True
 
-    _discover()
-    entry.async_on_unload(coordinator.async_add_listener(_discover))
-
-
-class SmokerLightSwitch(TermometrWifiSmokerEntity, SwitchEntity):
-    """Światło wędzarni — ON=1 / OFF=0."""
-
-    _attr_device_class = SwitchDeviceClass.SWITCH
-
-    def __init__(self, coordinator, sn, key, read_s, write_s, name) -> None:
-        super().__init__(coordinator, sn, key, read_s)
-        self._write_suffix = write_s
-        self._attr_unique_id = f"{DOMAIN}_{sn}_sw_{key}"
-        self._attr_name = name
+    def __init__(self, coordinator: TwfCoordinator, sn: str, setting: dict[str, Any]) -> None:
+        super().__init__(coordinator, sn, "nastawa", setting["klucz"], setting.get("nazwa"))
+        level = setting.get("poziom")
+        self._attr_entity_category = level_category(level)
+        self._attr_entity_registry_enabled_default = bool(setting.get("nazwa")) and level_default_enabled(level)
 
     @property
     def is_on(self) -> bool | None:
-        num = to_number(self._raw())
-        return None if num is None else num > 0
+        value = (self.view.get("settings") or {}).get(self.key)
+        if isinstance(value, bool):
+            return value
+        return {0: False, 1: True}.get(value) if isinstance(value, (int, float)) else None
 
-    async def async_turn_on(self, **kwargs) -> None:
-        await self._publish(self._write_suffix, "1")
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_command(self.sn, self.key, 1)
 
-    async def async_turn_off(self, **kwargs) -> None:
-        await self._publish(self._write_suffix, "0")
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_command(self.sn, self.key, 0)
+
+
+def build(coordinator: TwfCoordinator, sn: str) -> list[TwfEntity]:
+    return [
+        TwfSettingSwitch(coordinator, sn, s) for s in coordinator.line_of(sn).get("nastawy", []) if s["rodzaj"] == "wl_wyl"
+    ]
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: TwfConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+    setup_platform(entry, async_add_entities, build)

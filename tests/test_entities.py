@@ -1,0 +1,121 @@
+"""Encje z opisu linii: stany, sterowanie, odmowy, aktualizacje ze strumienia."""
+from __future__ import annotations
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from .conftest import DEVICE, SN, VIEW
+
+
+async def setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def entity_id(hass: HomeAssistant, domain: str, unique: str) -> str:
+    found = er.async_get(hass).async_get_entity_id(domain, "termometrwifi", f"{SN}_{unique}")
+    assert found, f"brak encji {domain} {unique}"
+    return found
+
+
+async def test_states(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(entity_id(hass, "sensor", "pole_chamber")).state == "63.5"
+    assert hass.states.get(entity_id(hass, "sensor", "pole_chamber")).attributes["unit_of_measurement"] == "°C"
+    assert hass.states.get(entity_id(hass, "sensor", "pole_praca")).state == "Zatrzymana"  # tekst linii
+    assert hass.states.get(entity_id(hass, "sensor", "stan_state")).state == "Ręczny"
+    assert hass.states.get(entity_id(hass, "binary_sensor", "flaga_heater")).state == "on"
+    assert hass.states.get(entity_id(hass, "binary_sensor", "flaga_ch1_alarm")).state == "off"
+    assert hass.states.get(entity_id(hass, "binary_sensor", "lacznosc_presence")).state == "on"
+    assert hass.states.get(entity_id(hass, "number", "nastawa_TDM")).state == "70.0"
+    assert hass.states.get(entity_id(hass, "switch", "nastawa_LED")).state == "off"
+    assert hass.states.get(entity_id(hass, "select", "nastawa_PROG")).state == "Ręczny"
+    assert hass.states.get(entity_id(hass, "select", "nastawa_proces")).state == "Rektyfikacja"
+    assert hass.states.get(entity_id(hass, "text", "nastawa_Czas")).state == "00:30"
+    assert hass.states.get(entity_id(hass, "number", "sprzet_heater_kw")).state == "3.0"
+    assert hass.states.get(entity_id(hass, "select", "sprzet_smoke_gen_type")).state == "a"
+
+
+async def test_dangerous_actions_disabled_by_default(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    registry = er.async_get(hass)
+    factory = registry.async_get(entity_id(hass, "button", "akcja_fabryczne"))
+    assert factory.disabled_by is er.RegistryEntryDisabler.INTEGRATION  # reset fabryczny trzeba włączyć świadomie
+    assert registry.async_get(entity_id(hass, "button", "akcja_reset")).entity_category.value == "config"
+    assert registry.async_get(entity_id(hass, "button", "akcja_start")).disabled_by is None
+    entity_id(hass, "button", "akcja_przedluz_15")  # akcja z listą treści = przycisk na każdą
+    entity_id(hass, "button", "akcja_przedluz_30")
+
+
+async def test_number_sends_command(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id(hass, "number", "nastawa_TDM"), "value": 75}, blocking=True
+    )
+    api["command"].assert_awaited_with(SN, "TDM", 75)
+
+
+async def test_switch_select_button_text_hardware(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    await hass.services.async_call("switch", "turn_on", {"entity_id": entity_id(hass, "switch", "nastawa_LED")}, blocking=True)
+    api["command"].assert_awaited_with(SN, "LED", 1)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": entity_id(hass, "select", "nastawa_proces"), "option": "Wznowienie"}, blocking=True
+    )
+    api["command"].assert_awaited_with(SN, "proces", 2)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": entity_id(hass, "select", "nastawa_PROG"), "option": "SZYNKA"}, blocking=True
+    )
+    api["command"].assert_awaited_with(SN, "PROG", "SZYNKA")
+    await hass.services.async_call("button", "press", {"entity_id": entity_id(hass, "button", "akcja_start")}, blocking=True)
+    api["command"].assert_awaited_with(SN, "start", None)
+    await hass.services.async_call("button", "press", {"entity_id": entity_id(hass, "button", "akcja_przedluz_30")}, blocking=True)
+    api["command"].assert_awaited_with(SN, "przedluz", "30")
+    await hass.services.async_call(
+        "text", "set_value", {"entity_id": entity_id(hass, "text", "nastawa_Czas"), "value": "01:15"}, blocking=True
+    )
+    api["command"].assert_awaited_with(SN, "Czas", "01:15")
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id(hass, "number", "sprzet_heater_kw"), "value": 4.5}, blocking=True
+    )
+    api["set_hardware"].assert_awaited_with(SN, "heater_kw", 4.5)
+
+
+async def test_rejected_command_raises_with_reason(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    api["command"].return_value = {"ok": False, "wynik": {"status": "odrzucono", "komunikat": "Zmiana tylko w trybie MANUAL."}}
+    await setup(hass, entry)
+    with pytest.raises(HomeAssistantError, match="tylko w trybie MANUAL"):
+        await hass.services.async_call(
+            "number", "set_value", {"entity_id": entity_id(hass, "number", "nastawa_TDM"), "value": 80}, blocking=True
+        )
+
+
+@pytest.mark.parametrize(
+    "stream_events",
+    [[("widok", "5-1", {"sn": SN, "widok": {**VIEW, "fields": {**VIEW["fields"], "chamber": 71.0}}})]],
+)
+async def test_view_from_stream_updates_state(hass: HomeAssistant, entry: MockConfigEntry, api: dict, stream_events: list) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(entity_id(hass, "sensor", "pole_chamber")).state == "71.0"
+
+
+@pytest.mark.parametrize(
+    "stream_events",
+    [[("widok", None, {"sn": SN, "widok": {**VIEW, "presence": {"status": "offline"}}})]],
+)
+async def test_controls_unavailable_when_offline(hass: HomeAssistant, entry: MockConfigEntry, api: dict, stream_events: list) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(entity_id(hass, "number", "nastawa_TDM")).state == "unavailable"
+    assert hass.states.get(entity_id(hass, "sensor", "pole_chamber")).state == "63.5"  # odczyt zostaje (ostatnia wartość)
+    assert hass.states.get(entity_id(hass, "binary_sensor", "lacznosc_presence")).state == "off"
+
+
+@pytest.mark.parametrize("stream_events", [[("urzadzenia", "1", {"urzadzenia": [DEVICE, {**DEVICE, "sn": "87654321"}]})]])
+async def test_new_device_gets_entities(hass: HomeAssistant, entry: MockConfigEntry, api: dict, stream_events: list) -> None:
+    await setup(hass, entry)
+    found = er.async_get(hass).async_get_entity_id("sensor", "termometrwifi", "87654321_pole_chamber")
+    assert found is not None

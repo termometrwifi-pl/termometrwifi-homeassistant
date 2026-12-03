@@ -1,33 +1,55 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "TermometrWifi",
-        "description": "Enter the API key generated in the app (Settings → Home Assistant).",
-        "data": {
-          "api_key": "API key"
-        }
+      "pick_implementation": {
+        "title": "Connect to TermometrWifi"
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The TermometrWifi session expired or was disconnected. Sign in again in the TermometrWifi app and allow access."
       }
     },
-    "error": {
-      "cannot_connect": "Cannot connect to the API. Please try again.",
-      "invalid_auth": "Invalid or revoked API key."
-    },
     "abort": {
-      "already_configured": "This API key is already configured."
+      "already_configured": "This TermometrWifi account is already configured.",
+      "no_account": "The server did not return an account number. Try again.",
+      "wrong_account": "You signed in to a different account than this entry. Sign in to the same account.",
+      "reauth_successful": "Signed in again.",
+      "authorize_url_timeout": "Timed out generating the sign-in address.",
+      "oauth_error": "The sign-in response is invalid.",
+      "oauth_failed": "Sign-in failed.",
+      "oauth_timeout": "Sign-in timed out.",
+      "oauth_unauthorized": "Sign-in was not authorized.",
+      "missing_configuration": "The integration is not configured.",
+      "no_url_available": "No external Home Assistant URL. Set it in Settings → System → Network.",
+      "user_rejected_authorize": "Access was denied in the TermometrWifi app."
+    },
+    "create_entry": {
+      "default": "Connected to TermometrWifi."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "TermometrWifi options",
-        "description": "Local weather sensors (HA → app) and polling interval.",
+        "title": "Weather from sensors",
+        "description": "Pick the sensors whose weather goes to running smoking sessions (instead of internet weather). Units are converted automatically.",
         "data": {
-          "scan_interval": "Polling interval (s)",
-          "weather_temp_entity": "Temperature sensor",
-          "weather_humidity_entity": "Humidity sensor",
-          "weather_wind_entity": "Wind sensor (km/h)"
+          "weather_temp_entity": "Temperature",
+          "weather_humidity_entity": "Humidity",
+          "weather_wind_entity": "Wind",
+          "weather_pressure_entity": "Pressure"
         }
+      }
+    }
+  },
+  "services": {
+    "set_load": {
+      "name": "Set load",
+      "description": "Sets the load of the running session: weight, pieces, product kind and a photo for AI analysis.",
+      "fields": {
+        "kg": {"name": "Weight", "description": "Load weight in kilograms."},
+        "pcs": {"name": "Pieces", "description": "Number of pieces."},
+        "categories": {"name": "Product kinds", "description": "List of product kinds as in the app."},
+        "photo_path": {"name": "Photo", "description": "Photo file path (must be in allowlist_external_dirs)."}
       }
     }
   }

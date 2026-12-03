@@ -1,151 +1,142 @@
-"""Klient REST API TermometrWifi (tylko odczyt)."""
+"""Klient zaplecza TermometrWifi: REST przez sesję OAuth2 i strumień zdarzeń SSE bramy."""
 from __future__ import annotations
 
-import asyncio
+import json
 import logging
+from collections.abc import AsyncIterator
+from typing import Any
 
 import aiohttp
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.config_entry_oauth2_flow import OAuth2Session
+
+from .const import BASE_URL
 
 _LOGGER = logging.getLogger(__name__)
 
-REQUEST_TIMEOUT = 30
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+# Brama wysyła komentarz podtrzymujący co 30 s - cisza dłuższa niż 90 s = zerwane połączenie.
+STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=90)
 
 
-class TermometrWifiApiError(Exception):
-    """Ogólny błąd API."""
+class TwfApiError(HomeAssistantError):
+    """Błąd zaplecza (nie autoryzacji)."""
 
 
-class TermometrWifiAuthError(TermometrWifiApiError):
-    """Nieprawidłowy lub odwołany klucz API."""
+async def parse_sse(lines: AsyncIterator[bytes]) -> AsyncIterator[tuple[str, str | None, Any]]:
+    """Dzieli strumień SSE na zdarzenia (nazwa, id, dane JSON). Komentarze podtrzymujące pomija."""
+    event, eid, data = "message", None, []
+    async for raw in lines:
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if line == "":
+            if data:
+                text = "\n".join(data)
+                try:
+                    yield event, eid, json.loads(text)
+                except ValueError:
+                    _LOGGER.debug("SSE: pominięto niepoprawne dane zdarzenia %s", event)
+            event, data = "message", []
+            continue
+        if line.startswith(":"):
+            continue
+        field, _, value = line.partition(":")
+        value = value[1:] if value.startswith(" ") else value
+        if field == "event":
+            event = value
+        elif field == "data":
+            data.append(value)
+        elif field == "id":
+            eid = value
 
 
-class TermometrWifiClient:
-    """Mały klient do endpointów /ha/* (auth: klucz API w nagłówku X-API-Key)."""
+class TwfApi:
+    """Wywołania zaplecza z żetonem sesji HA (odświeżanym przez OAuth2Session)."""
 
-    def __init__(self, session: aiohttp.ClientSession, base_url: str, api_key: str) -> None:
+    def __init__(self, session: OAuth2Session) -> None:
         self._session = session
-        self._base = base_url.rstrip("/")
-        self._key = api_key
 
-    @property
-    def _headers(self) -> dict[str, str]:
-        return {"X-API-Key": self._key, "Accept": "application/json"}
-
-    async def _get(self, path: str) -> dict:
-        url = f"{self._base}/{path.lstrip('/')}"
+    async def _request(self, method: str, path: str, **kwargs: Any) -> aiohttp.ClientResponse:
+        # Zapytania zmieniające brama przyjmuje tylko z Origin adresu APP (ochrona przed obcymi stronami).
+        headers = {"Origin": BASE_URL, **kwargs.pop("headers", {})}
+        kwargs.setdefault("timeout", REQUEST_TIMEOUT)
         try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
-                resp = await self._session.get(url, headers=self._headers)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise TermometrWifiApiError(f"Błąd połączenia: {err}") from err
+            resp = await self._session.async_request(method, f"{BASE_URL}{path}", headers=headers, **kwargs)
+        except aiohttp.ClientResponseError as err:
+            # Odświeżenie żetonu odrzucone (sesja odpięta, hasło zmienione) - trzeba połączyć od nowa.
+            if err.status in (400, 401, 403):
+                raise ConfigEntryAuthFailed("Sesja TermometrWifi wygasła") from err
+            raise TwfApiError(f"Błąd odświeżenia sesji: {err}") from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise TwfApiError(f"Brak połączenia z TermometrWifi: {err}") from err
+        if resp.status == 401:
+            raise ConfigEntryAuthFailed("Sesja TermometrWifi wygasła")
+        return resp
 
-        if resp.status in (401, 403):
-            raise TermometrWifiAuthError("Nieprawidłowy lub odwołany klucz API")
-        if resp.status == 429:
-            raise TermometrWifiApiError("Rate limit (429) — zwiększ interwał odpytywania")
-        if resp.status != 200:
-            raise TermometrWifiApiError(f"HTTP {resp.status}")
+    async def _json(self, method: str, path: str, **kwargs: Any) -> Any:
+        resp = await self._request(method, path, **kwargs)
         try:
-            return await resp.json()
-        except (aiohttp.ContentTypeError, ValueError) as err:
-            raise TermometrWifiApiError(f"Niepoprawny JSON: {err}") from err
+            body = await resp.json(content_type=None)
+        except (aiohttp.ClientError, ValueError):
+            body = None
+        if resp.status >= 400:
+            reason = body.get("komunikat") or body.get("error") if isinstance(body, dict) else None
+            raise TwfApiError(reason or f"HTTP {resp.status}")
+        return body
 
-    async def _post(self, path: str, body: dict) -> dict:
-        url = f"{self._base}/{path.lstrip('/')}"
-        headers = {**self._headers, "Content-Type": "application/json"}
-        try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
-                resp = await self._session.post(url, headers=headers, json=body)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise TermometrWifiApiError(f"Błąd połączenia: {err}") from err
+    async def description(self) -> list[dict[str, Any]]:
+        """Opis linii (pola, nastawy, akcje, sprzęt, nazwy) - z niego powstają encje."""
+        return (await self._json("get", "/api/ha/opis"))["linie"]
 
-        if resp.status in (401, 403):
-            raise TermometrWifiAuthError("Brak uprawnień lub nieprawidłowy klucz API")
-        if resp.status == 429:
-            raise TermometrWifiApiError("Rate limit (429) — zbyt wiele komend")
+    async def devices(self) -> list[dict[str, Any]]:
+        """Sztuki konta z bieżącym widokiem."""
+        return (await self._json("get", "/brama/urzadzenia"))["urzadzenia"]
+
+    async def command(self, sn: str, name: str, value: Any = None) -> dict[str, Any]:
+        """Komenda jak z APP; odrzucenie (np. warunek stanu) zwraca `wynik.status` = odrzucono."""
+        body: dict[str, Any] = {"nazwa": name}
+        if value is not None:
+            body["wartosc"] = value
+        resp = await self._request("post", f"/brama/urzadzenia/{sn}/komenda", json=body)
         try:
-            data = await resp.json()
-        except (aiohttp.ContentTypeError, ValueError):
+            data = await resp.json(content_type=None)
+        except (aiohttp.ClientError, ValueError):
             data = {}
-        if resp.status != 200 or not data.get("ok", False):
-            raise TermometrWifiApiError(
-                f"Komenda odrzucona (HTTP {resp.status}): {data.get('error') or 'błąd'}"
-            )
-        return data
+        if isinstance(data, dict) and "wynik" in data:
+            return data
+        reason = data.get("error") if isinstance(data, dict) else None
+        if resp.status >= 400:
+            raise TwfApiError(reason or f"HTTP {resp.status}")
+        return data if isinstance(data, dict) else {}
 
-    async def async_get_devices(self) -> dict:
-        """Metadane sterowników (weryfikacja klucza w config flow)."""
-        return await self._get("ha/devices")
+    async def hardware(self, sn: str) -> dict[str, Any]:
+        """Parametry sprzętu sztuki (moc grzałek, objętość...); nieustawione = None."""
+        return (await self._json("get", f"/brama/urzadzenia/{sn}/sprzet")).get("wartosci", {})
 
-    async def async_get_state(self, force: bool = False) -> dict:
-        """Wszystkie sterowniki + komplet wartości MQTT.
-
-        force=True → ?refresh=1: backend pomija ~15 s cache i zbiera świeże wartości z brokera
-        (mniejszy lag przy zmianach robionych poza HA, np. w aplikacji).
-        """
-        return await self._get("ha/state?refresh=1" if force else "ha/state")
-
-    async def async_get_alarms(self) -> dict:
-        """Ostatnie alarmy użytkownika."""
-        return await self._get("ha/alarms?limit=100")
-
-    async def async_command(self, sn: str, suffix: str, payload: str) -> dict:
-        """Publikuje komendę sterującą na SN/{suffix} (POST /ha/command)."""
-        return await self._post(
-            "ha/command", {"sn": sn, "suffix": suffix, "payload": str(payload)}
+    async def set_hardware(self, sn: str, key: str, value: Any) -> Any:
+        return (await self._json("patch", f"/brama/urzadzenia/{sn}/sprzet", json={"klucz": key, "wartosc": value})).get(
+            "wartosc"
         )
 
-    async def async_get_mqtt_credentials(self) -> dict:
-        """Krótkotrwałe poświadczenia MQTT-over-WS (realtime): url + JWT subscribe-only + topics."""
-        return await self._get("ha/mqtt-credentials")
+    async def post_weather(self, body: dict[str, float]) -> int:
+        """Pogoda z czujników HA; zwraca liczbę trwających przebiegów, które ją dostały."""
+        return (await self._json("post", "/api/ha/pogoda", json=body)).get("przebiegi", 0)
 
-    async def async_get_runs(self, limit: int = 8) -> dict:
-        """Ostatnie cykle (recipe-runs) urządzeń: analiza AI, flagi zdjęć, masa/ilość wsadu."""
-        return await self._get(f"ha/runs?limit={int(limit)}")
+    async def set_load(self, sn: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Wsad trwającego przebiegu: kg, szt, wyroby, zdjecie (base64)."""
+        return await self._json("post", f"/api/urzadzenia/{sn}/zaladunek", json=body)
 
-    async def async_get_run_photo(self, run_id: int, which: str) -> bytes | None:
-        """Pobiera bajty zdjęcia cyklu (which=start|product). None gdy brak."""
-        url = f"{self._base}/ha/runs/{int(run_id)}/photo?which={which}"
-        try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
-                resp = await self._session.get(url, headers={"X-API-Key": self._key})
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise TermometrWifiApiError(f"Błąd połączenia: {err}") from err
-        if resp.status == 404:
-            return None
+    async def stream(self, last_id: str | None) -> AsyncIterator[tuple[str, str | None, Any]]:
+        """Strumień zdarzeń bramy do zerwania połączenia; wznowienie po `Last-Event-ID`."""
+        headers = {"Accept": "text/event-stream"}
+        if last_id:
+            headers["Last-Event-ID"] = last_id
+        resp = await self._request("get", "/brama/zdarzenia", headers=headers, timeout=STREAM_TIMEOUT)
         if resp.status in (401, 403):
-            raise TermometrWifiAuthError("Brak uprawnień do zdjęcia")
+            raise ConfigEntryAuthFailed("Brak dostępu do strumienia zdarzeń")
         if resp.status != 200:
-            raise TermometrWifiApiError(f"HTTP {resp.status}")
-        return await resp.read()
-
-    async def async_upload_run_photo(
-        self, run_id: int, which: str, content: bytes,
-        filename: str = "photo.jpg", content_type: str = "image/jpeg",
-    ) -> dict:
-        """Wysyła zdjęcie cyklu do analizy AI (multipart). which=start|product."""
-        url = f"{self._base}/ha/runs/{int(run_id)}/photo?which={which}"
-        form = aiohttp.FormData()
-        form.add_field("photo", content, filename=filename, content_type=content_type)
+            raise TwfApiError(f"Strumień zdarzeń: HTTP {resp.status}")
         try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
-                resp = await self._session.post(url, headers={"X-API-Key": self._key}, data=form)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise TermometrWifiApiError(f"Błąd połączenia: {err}") from err
-        if resp.status in (401, 403):
-            raise TermometrWifiAuthError("Brak uprawnień do wysłania zdjęcia")
-        try:
-            data = await resp.json()
-        except (aiohttp.ContentTypeError, ValueError):
-            data = {}
-        if resp.status != 200 or not data.get("ok", False):
-            raise TermometrWifiApiError(f"Upload odrzucony (HTTP {resp.status}): {data.get('error') or 'błąd'}")
-        return data
-
-    async def async_set_run_load(self, run_id: int, body: dict) -> dict:
-        """Ustawia masę/ilość/notatkę wsadu cyklu (POST /ha/runs/{id}/load)."""
-        return await self._post(f"ha/runs/{int(run_id)}/load", body)
-
-    async def async_push_weather(self, body: dict) -> dict:
-        """Wysyła lokalną pogodę z czujników HA (POST /ha/weather)."""
-        return await self._post("ha/weather", body)
+            async for item in parse_sse(resp.content):
+                yield item
+        finally:
+            resp.release()

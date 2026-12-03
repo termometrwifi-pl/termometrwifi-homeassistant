@@ -1,60 +1,81 @@
-"""Wybór programu wędzarni (PUB/PROG ↔ SUB/PROG)."""
+"""Listy wyboru: nastawy z listą wartości (typ procesu, program), parametry sprzętu z wyborem."""
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.select import SelectEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, SMOKER_PROGRAMS, SMOKER_SELECT
-from .coordinator import TermometrWifiCoordinator
-from .entity import TermometrWifiSmokerEntity, is_smoker, resolve_suffix
+from .coordinator import TwfConfigEntry, TwfCoordinator
+from .entity import TwfEntity, level_category, level_default_enabled, setup_platform
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
-) -> None:
-    coordinator: TermometrWifiCoordinator = hass.data[DOMAIN][entry.entry_id]
-    known: set[str] = set()
-    read_s, write_s, key, name = SMOKER_SELECT
-
-    @callback
-    def _discover() -> None:
-        new: list[SmokerProgramSelect] = []
-        for sn, dev in (coordinator.data or {}).get("devices", {}).items():
-            values = dev.get("values") or {}
-            if not is_smoker(values) or resolve_suffix(values, read_s) is None:
-                continue
-            uid = f"{sn}::sel::{key}"
-            if uid in known:
-                continue
-            known.add(uid)
-            new.append(SmokerProgramSelect(coordinator, sn, key, read_s, write_s, name))
-        if new:
-            async_add_entities(new)
-
-    _discover()
-    entry.async_on_unload(coordinator.async_add_listener(_discover))
+def raw(value: Any) -> Any:
+    """Liczba całkowita z JSON-a bez końcówki .0 (klucz tekstów linii to „1”, nie „1.0”)."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
-class SmokerProgramSelect(TermometrWifiSmokerEntity, SelectEntity):
-    """Program sterownika jako lista wyboru."""
+class TwfSettingSelect(TwfEntity, SelectEntity):
+    """Nastawa z zamkniętą listą: `wartosci` (liczby) albo `opcje` (teksty, np. program wędzarni)."""
 
-    _attr_options = SMOKER_PROGRAMS
+    requires_presence = True
 
-    def __init__(self, coordinator, sn, key, read_s, write_s, name) -> None:
-        super().__init__(coordinator, sn, key, read_s)
-        self._write_suffix = write_s
-        self._attr_unique_id = f"{DOMAIN}_{sn}_sel_{key}"
-        self._attr_name = name
+    def __init__(self, coordinator: TwfCoordinator, sn: str, setting: dict[str, Any]) -> None:
+        super().__init__(coordinator, sn, "nastawa", setting["klucz"], setting.get("nazwa"))
+        level = setting.get("poziom")
+        self._attr_entity_category = level_category(level)
+        self._attr_entity_registry_enabled_default = bool(setting.get("nazwa")) and level_default_enabled(level)
+        self._raw = [raw(v) for v in (setting.get("wartosci") or setting.get("opcje") or [])]
+
+    def _label(self, value: Any) -> str:
+        return str(self.coordinator.text(self.sn, value))
 
     @property
-    def current_option(self):
-        raw = self._raw()
-        if raw is None:
-            return None
-        val = str(raw).strip().upper()
-        return val if val in SMOKER_PROGRAMS else None
+    def options(self) -> list[str]:
+        return [self._label(v) for v in self._raw]
+
+    @property
+    def current_option(self) -> str | None:
+        value = raw((self.view.get("settings") or {}).get(self.key))
+        return self._label(value) if value in self._raw else None
 
     async def async_select_option(self, option: str) -> None:
-        await self._publish(self._write_suffix, option)
+        for value in self._raw:
+            if self._label(value) == option:
+                await self.coordinator.async_command(self.sn, self.key, value)
+                return
+
+
+class TwfHardwareSelect(TwfEntity, SelectEntity):
+    """Parametr sprzętu z listą (np. typ dymogeneratora)."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: TwfCoordinator, sn: str, item: dict[str, Any]) -> None:
+        super().__init__(coordinator, sn, "sprzet", item["klucz"], item.get("nazwa"))
+        self._attr_options = list(item["wybor"])
+
+    @property
+    def current_option(self) -> str | None:
+        value = self.coordinator.hardware.get(self.sn, {}).get(self.key)
+        return value if value in self._attr_options else None
+
+    async def async_select_option(self, option: str) -> None:
+        await self.coordinator.async_set_hardware(self.sn, self.key, option)
+
+
+def build(coordinator: TwfCoordinator, sn: str) -> list[TwfEntity]:
+    line = coordinator.line_of(sn)
+    entities: list[TwfEntity] = [
+        TwfSettingSelect(coordinator, sn, s)
+        for s in line.get("nastawy", [])
+        if s["rodzaj"] == "lista" or (s["rodzaj"] == "tekst" and s.get("opcje"))
+    ]
+    entities += [TwfHardwareSelect(coordinator, sn, h) for h in line.get("sprzet", []) if h.get("wybor")]
+    return entities
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: TwfConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+    setup_platform(entry, async_add_entities, build)

@@ -1,111 +1,82 @@
-"""Config flow — adres API + klucz."""
+"""Konfiguracja: logowanie OAuth2 (zgoda w aplikacji TermometrWifi) i opcje pogody z czujników HA."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
-
-from homeassistant.config_entries import (
-    ConfigEntry,
-    ConfigFlow,
-    ConfigFlowResult,
-    OptionsFlow,
-)
+from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
-from homeassistant.helpers import selector
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import config_entry_oauth2_flow, selector
 
-from .api import TermometrWifiApiError, TermometrWifiAuthError, TermometrWifiClient
 from .const import (
-    CONF_API_KEY,
-    CONF_BASE_URL,
-    CONF_SCAN_INTERVAL,
     CONF_WEATHER_HUMIDITY,
+    CONF_WEATHER_PRESSURE,
     CONF_WEATHER_TEMP,
     CONF_WEATHER_WIND,
-    DEFAULT_BASE_URL,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    MIN_SCAN_INTERVAL,
 )
+from .coordinator import TwfConfigEntry
+from .oauth import register_implementation
 
 _LOGGER = logging.getLogger(__name__)
 
+SENSOR_PICKER = selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
 
-class TermometrWifiConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Obsługa dodania integracji przez UI."""
 
-    VERSION = 1
+class OAuth2FlowHandler(config_entry_oauth2_flow.AbstractOAuth2FlowHandler, domain=DOMAIN):
+    """Jeden wpis na konto TermometrWifi (identyfikator = numer konta z odpowiedzi tokenu)."""
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
+    DOMAIN = DOMAIN
 
-        if user_input is not None:
-            base_url = DEFAULT_BASE_URL
-            api_key = user_input[CONF_API_KEY].strip()
-            client = TermometrWifiClient(
-                async_get_clientsession(self.hass), base_url, api_key
-            )
-            try:
-                await client.async_get_devices()
-            except TermometrWifiAuthError:
-                errors["base"] = "invalid_auth"
-            except TermometrWifiApiError:
-                errors["base"] = "cannot_connect"
-            else:
-                # Jeden wpis per klucz (prefix wystarcza do unikalności bez ujawniania klucza).
-                await self.async_set_unique_id(api_key[:16])
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title="TermometrWifi",
-                    data={CONF_BASE_URL: base_url, CONF_API_KEY: api_key},
-                )
+    @property
+    def logger(self) -> logging.Logger:
+        return _LOGGER
 
-        schema = vol.Schema({vol.Required(CONF_API_KEY): str})
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        register_implementation(self.hass)  # kreator może wystartować przed `async_setup` integracji
+        return await super().async_step_user(user_input)
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is None:
+            return self.async_show_form(step_id="reauth_confirm")
+        return await self.async_step_user()
+
+    async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
+        account = str(data["token"].get("konto") or "")
+        if not account:
+            return self.async_abort(reason="no_account")
+        await self.async_set_unique_id(account)
+        if self.source == "reauth":
+            self._abort_if_unique_id_mismatch(reason="wrong_account")
+            return self.async_update_reload_and_abort(self._get_reauth_entry(), data_updates=data)
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(title="TermometrWifi", data=data)
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-        return TermometrWifiOptionsFlow(config_entry)
+    def async_get_options_flow(config_entry: TwfConfigEntry) -> OptionsFlow:
+        return TwfOptionsFlow()
 
 
-class TermometrWifiOptionsFlow(OptionsFlow):
-    """Opcje: lokalne czujniki pogody (HA → APP) + interwał odpytywania."""
+class TwfOptionsFlow(OptionsFlow):
+    """Czujniki HA, z których pogoda trafia do trwających przebiegów (zamiast pogody z internetu)."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self._entry = config_entry
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            # Puste pola encji → usuwamy (czyszczenie źródła pogody).
-            cleaned = {k: v for k, v in user_input.items() if v not in (None, "")}
-            return self.async_create_entry(title="", data=cleaned)
-
-        opts = self._entry.options
-        sensor_sel = selector.EntitySelector(
-            selector.EntitySelectorConfig(domain="sensor")
-        )
-
-        def _field(key: str):
-            cur = opts.get(key)
-            field = vol.Optional(key, description={"suggested_value": cur}) if cur else vol.Optional(key)
-            return field
-
+            return self.async_create_entry(data={k: v for k, v in user_input.items() if v})
         schema = vol.Schema(
             {
-                vol.Optional(
-                    CONF_SCAN_INTERVAL,
-                    default=opts.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-                ): vol.All(vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=600)),
-                _field(CONF_WEATHER_TEMP): sensor_sel,
-                _field(CONF_WEATHER_HUMIDITY): sensor_sel,
-                _field(CONF_WEATHER_WIND): sensor_sel,
+                vol.Optional(CONF_WEATHER_TEMP): SENSOR_PICKER,
+                vol.Optional(CONF_WEATHER_HUMIDITY): SENSOR_PICKER,
+                vol.Optional(CONF_WEATHER_WIND): SENSOR_PICKER,
+                vol.Optional(CONF_WEATHER_PRESSURE): SENSOR_PICKER,
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(
+            step_id="init", data_schema=self.add_suggested_values_to_schema(schema, self.config_entry.options)
+        )

@@ -1,33 +1,55 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "TermometrWifi",
-        "description": "Podaj klucz API wygenerowany w aplikacji (Ustawienia → Home Assistant).",
-        "data": {
-          "api_key": "Klucz API"
-        }
+      "pick_implementation": {
+        "title": "Połącz z TermometrWifi"
+      },
+      "reauth_confirm": {
+        "title": "Zaloguj ponownie",
+        "description": "Sesja TermometrWifi wygasła albo została odpięta. Zaloguj się ponownie w aplikacji TermometrWifi i zezwól na dostęp."
       }
     },
-    "error": {
-      "cannot_connect": "Nie można połączyć się z API. Spróbuj ponownie.",
-      "invalid_auth": "Nieprawidłowy lub odwołany klucz API."
-    },
     "abort": {
-      "already_configured": "Ten klucz API jest już skonfigurowany."
+      "already_configured": "To konto TermometrWifi jest już skonfigurowane.",
+      "no_account": "Serwer nie podał numeru konta. Spróbuj ponownie.",
+      "wrong_account": "Zalogowano na inne konto niż w tym wpisie. Zaloguj się na to samo konto.",
+      "reauth_successful": "Zalogowano ponownie.",
+      "authorize_url_timeout": "Przekroczono czas przygotowania adresu logowania.",
+      "oauth_error": "Odpowiedź logowania jest nieprawidłowa.",
+      "oauth_failed": "Logowanie nie powiodło się.",
+      "oauth_timeout": "Przekroczono czas logowania.",
+      "oauth_unauthorized": "Logowanie nie zostało autoryzowane.",
+      "missing_configuration": "Integracja nie jest skonfigurowana.",
+      "no_url_available": "Brak adresu zewnętrznego Home Assistant. Ustaw go w Ustawienia → System → Sieć.",
+      "user_rejected_authorize": "Odmówiono zgody w aplikacji TermometrWifi."
+    },
+    "create_entry": {
+      "default": "Połączono z TermometrWifi."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Opcje TermometrWifi",
-        "description": "Lokalne czujniki pogody (HA → aplikacja) i interwał odpytywania.",
+        "title": "Pogoda z czujników",
+        "description": "Wskaż czujniki, z których pogoda trafi do trwających przebiegów wędzenia (zamiast pogody z internetu). Jednostki są przeliczane automatycznie.",
         "data": {
-          "scan_interval": "Interwał odpytywania (s)",
-          "weather_temp_entity": "Czujnik temperatury",
-          "weather_humidity_entity": "Czujnik wilgotności",
-          "weather_wind_entity": "Czujnik wiatru (km/h)"
+          "weather_temp_entity": "Temperatura",
+          "weather_humidity_entity": "Wilgotność",
+          "weather_wind_entity": "Wiatr",
+          "weather_pressure_entity": "Ciśnienie"
         }
+      }
+    }
+  },
+  "services": {
+    "set_load": {
+      "name": "Ustaw wsad",
+      "description": "Ustawia wsad trwającego przebiegu: masę, liczbę sztuk, rodzaj wyrobu i zdjęcie do analizy AI.",
+      "fields": {
+        "kg": {"name": "Masa", "description": "Masa wsadu w kilogramach."},
+        "pcs": {"name": "Sztuki", "description": "Liczba sztuk wsadu."},
+        "categories": {"name": "Rodzaje wyrobu", "description": "Lista rodzajów wyrobu jak w aplikacji."},
+        "photo_path": {"name": "Zdjęcie", "description": "Ścieżka pliku zdjęcia (musi być w allowlist_external_dirs)."}
       }
     }
   }

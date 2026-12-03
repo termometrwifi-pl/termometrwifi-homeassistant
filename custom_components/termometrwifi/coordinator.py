@@ -1,149 +1,145 @@
-"""DataUpdateCoordinator dla TermometrWifi — jeden poll /ha/state + /ha/alarms."""
+"""Koordynator: stan sztuk z lokalnej kopii zasilanej strumieniem zdarzeń bramy (bez odpytywania)."""
 from __future__ import annotations
 
+import asyncio
 import logging
-import time
-from datetime import timedelta
+from collections.abc import Callable
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import TermometrWifiApiError, TermometrWifiAuthError, TermometrWifiClient
-from .const import DOMAIN
-from .entity import resolve_suffix
+from .api import TwfApi, TwfApiError
+from .const import DOMAIN, EVENT_RESULT, EVENT_STREAM
 
 _LOGGER = logging.getLogger(__name__)
 
+RECONNECT_MIN = 5
+RECONNECT_MAX = 300
 
-class TermometrWifiCoordinator(DataUpdateCoordinator):
-    """Pobiera stan wszystkich sterowników + alarmy w jednym cyklu."""
+type TwfConfigEntry = ConfigEntry[TwfCoordinator]
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        client: TermometrWifiClient,
-        scan_interval: int,
-        entry: ConfigEntry,
-    ) -> None:
-        super().__init__(
-            hass,
-            _LOGGER,
-            name=DOMAIN,
-            update_interval=timedelta(seconds=scan_interval),
-        )
-        self.client = client
-        self.entry = entry
-        self._rt_flush_cancel = None
-        # Wartości z kanału realtime (MQTT-WS), które API NIE zwraca — np. obecność `<sn>/status`
-        # z EMQX. Trzymamy je tu trwale (sn → {suffix: {v, ts}}), bo polling przebudowuje `devices`
-        # od zera i bez tego kasowałby push (broker wysyła retained tylko raz, przy subskrypcji).
-        self._rt_values: dict[str, dict] = {}
 
-    async def _async_update_data(self) -> dict:
+class TwfCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
+    """`data` = numer sztuki → sztuka z bramy (`widok`, `typ`, `rola`, `nazwa`...). Opis linii w `lines`."""
+
+    config_entry: TwfConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: TwfConfigEntry, api: TwfApi) -> None:
+        # update_interval=None: odświeżenie z REST tylko na starcie i po `przeladuj` - resztę niesie strumień.
+        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=None)
+        self.api = api
+        self.lines: dict[str, dict[str, Any]] = {}
+        self.hardware: dict[str, dict[str, Any]] = {}
+        self._last_id: str | None = None
+        self._new_device_listeners: list[Callable[[list[str]], None]] = []
+        self._known: set[str] = set()
+
+    # --- dane -----------------------------------------------------------------
+
+    async def _async_update_data(self) -> dict[str, dict[str, Any]]:
         try:
-            # force=True → świeże zebranie z brokera (mniejszy lag dla zmian spoza HA, np. w aplikacji).
-            state = await self.client.async_get_state(force=True)
-            alarms = await self.client.async_get_alarms()
-        except TermometrWifiAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except TermometrWifiApiError as err:
+            self.lines = {line["typ"]: line for line in await self.api.description()}
+            devices = {d["sn"]: d for d in await self.api.devices()}
+            hardware = {}
+            for sn, dev in devices.items():
+                if self.lines.get(dev["typ"], {}).get("sprzet"):
+                    try:
+                        hardware[sn] = await self.api.hardware(sn)
+                    except TwfApiError as err:
+                        _LOGGER.debug("Sprzęt %s niedostępny: %s", sn, err)
+            self.hardware = hardware
+        except ConfigEntryAuthFailed:
+            raise
+        except TwfApiError as err:
             raise UpdateFailed(str(err)) from err
+        return devices
 
-        devices = {d["sn"]: d for d in state.get("devices", []) if d.get("sn")}
+    def line_of(self, sn: str) -> dict[str, Any]:
+        """Opis linii sztuki (pusty, gdy serwer nie zna typu)."""
+        dev = (self.data or {}).get(sn) or {}
+        return self.lines.get(dev.get("typ", ""), {})
 
-        alarms_by_sn: dict[str, list] = {}
-        for alarm in alarms.get("alarms", []):
-            sn = alarm.get("sn")
-            if sn:
-                alarms_by_sn.setdefault(sn, []).append(alarm)
+    def text(self, sn: str, value: Any) -> Any:
+        """Wartość kodu firmware dla człowieka (`teksty` linii); nieznana zostaje bez zmian."""
+        return self.line_of(sn).get("teksty", {}).get(str(value), value)
 
-        # Cykle (analiza AI + zdjęcia + wsad) — best-effort; błąd nie wywala całego cyklu.
-        runs: list = []
-        runs_by_sn: dict[str, dict] = {}
-        try:
-            runs = (await self.client.async_get_runs(limit=12)).get("runs", [])
-            for run in runs:
-                sn = run.get("sn")
-                if sn and sn not in runs_by_sn:  # lista posortowana malejąco → pierwszy = najnowszy
-                    runs_by_sn[sn] = run
-        except TermometrWifiApiError as err:
-            _LOGGER.debug("Pobranie cykli nie powiodło się: %s", err)
-            prev = self.data or {}
-            runs = prev.get("runs", [])
-            runs_by_sn = prev.get("runs_by_sn", {})
-
-        # Re-aplikuj wartości push (realtime). Polling przebudował `devices` od zera z API, które
-        # NIE zawiera obecności `<sn>/status` (EMQX) — bez tego status znikałby co poll. Aplikujemy
-        # tylko klucze nieobecne w danych z API, żeby świeży poll miał pierwszeństwo nad echem push.
-        for sn, rt in self._rt_values.items():
-            dev = devices.get(sn)
-            if not dev:
-                continue
-            values = dev.setdefault("values", {})
-            for key, entry in rt.items():
-                if resolve_suffix(values, key) is None:
-                    values[key] = entry
-
-        return {
-            "devices": devices,
-            "alarms": alarms_by_sn,
-            "runs": runs,
-            "runs_by_sn": runs_by_sn,
-        }
-
-    def latest_run(self, sn: str) -> dict | None:
-        """Najnowszy cykl danego sterownika (lub None)."""
-        return (self.data or {}).get("runs_by_sn", {}).get(sn)
-
-    async def async_send_command(
-        self, sn: str, suffix: str, payload: str, echo_suffix: str | None = None
-    ) -> None:
-        """Publikuje komendę sterującą; opcjonalnie aktualizuje lokalny stan optymistycznie.
-
-        echo_suffix — topic PUB, który firmware odeśle po przyjęciu komendy. Ustawiamy go od
-        razu, żeby encja zareagowała natychmiast (realny poll i tak zweryfikuje wartość).
-        """
-        try:
-            await self.client.async_command(sn, suffix, str(payload))
-        except TermometrWifiAuthError as err:
-            raise HomeAssistantError(f"Brak uprawnień do sterowania: {err}") from err
-        except TermometrWifiApiError as err:
-            raise HomeAssistantError(f"Komenda nie powiodła się: {err}") from err
-
-        if echo_suffix and self.data:
-            values = (
-                self.data.get("devices", {}).get(sn, {}).get("values")
-            )
-            if isinstance(values, dict):
-                actual = resolve_suffix(values, echo_suffix) or echo_suffix
-                values[actual] = {"v": str(payload), "ts": int(time.time())}
-                self.async_set_updated_data(self.data)
-
-        await self.async_request_refresh()
+    # --- nowe sztuki ----------------------------------------------------------
 
     @callback
-    def realtime_update(self, sn: str, suffix: str, value: str) -> None:
-        """Wartość z kanału realtime (MQTT-WS) → lokalny stan + odroczone powiadomienie encji."""
-        entry = {"v": str(value), "ts": int(time.time())}
-        # Zapamiętaj push trwale — polling zaraz przebuduje `devices` z API (bez wartości push),
-        # więc bez tego retained status (dostarczany przez brokera raz, przy subskrypcji) by zniknął.
-        self._rt_values.setdefault(sn, {})[suffix] = entry
-        if not self.data:
+    def async_add_new_device_listener(self, listener: Callable[[list[str]], None]) -> Callable[[], None]:
+        """Platforma dostaje numery sztuk, które pojawiły się po starcie (nowe przypisanie, udostępnienie)."""
+        self._new_device_listeners.append(listener)
+        return lambda: self._new_device_listeners.remove(listener)
+
+    @callback
+    def _publish(self, devices: dict[str, dict[str, Any]]) -> None:
+        fresh = [sn for sn in devices if sn not in self._known]
+        self._known |= set(devices)
+        self.async_set_updated_data(devices)
+        if fresh:
+            for listener in list(self._new_device_listeners):
+                listener(fresh)
+
+    # --- strumień -------------------------------------------------------------
+
+    @callback
+    def start_stream(self) -> None:
+        """Uruchamia czytanie strumienia (zadanie w tle wpisu - kończy się z wpisem)."""
+        self._known = set(self.data or {})
+        self.config_entry.async_create_background_task(self.hass, self._run_stream(), f"{DOMAIN}_stream")
+
+    async def _run_stream(self) -> None:
+        delay = RECONNECT_MIN
+        while True:
+            try:
+                async for event, eid, data in self.api.stream(self._last_id):
+                    delay = RECONNECT_MIN
+                    if eid:
+                        self._last_id = eid
+                    await self._handle(event, data)
+            except ConfigEntryAuthFailed:
+                self.config_entry.async_start_reauth(self.hass)
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - strumień ma żyć dalej po każdym błędzie sieci
+                _LOGGER.debug("Strumień zdarzeń przerwany: %s", err)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RECONNECT_MAX)
+
+    async def _handle(self, event: str, data: Any) -> None:
+        if not isinstance(data, dict):
             return
-        dev = self.data.get("devices", {}).get(sn)
-        if not dev:
-            return  # urządzenie pojawi się przy najbliższym pollingu (push doczeka w _rt_values)
-        values = dev.setdefault("values", {})
-        actual = resolve_suffix(values, suffix) or suffix
-        values[actual] = entry
-        # Debounce: firmware publikuje wiele topików naraz — scalamy w jedno powiadomienie.
-        if self._rt_flush_cancel is None:
-            self._rt_flush_cancel = async_call_later(self.hass, 0.3, self._rt_flush)
+        devices = dict(self.data or {})
+        if event == "urzadzenia":
+            self._publish({d["sn"]: d for d in data.get("urzadzenia", [])})
+        elif event == "widok" and data.get("sn") in devices:
+            devices[data["sn"]] = {**devices[data["sn"]], "widok": data.get("widok")}
+            self._publish(devices)
+        elif event == "zdarzenie":
+            self.hass.bus.async_fire(EVENT_STREAM, data)
+        elif event == "wynik":
+            self.hass.bus.async_fire(EVENT_RESULT, data)
+        elif event == "przeladuj":
+            await self.async_request_refresh()
+        elif event == "wyloguj":
+            self.config_entry.async_start_reauth(self.hass)
+        elif event == "brak_dostepu":
+            await self.async_request_refresh()
 
-    @callback
-    def _rt_flush(self, _now) -> None:
-        self._rt_flush_cancel = None
-        self.async_set_updated_data(self.data)
+    # --- komendy --------------------------------------------------------------
+
+    async def async_command(self, sn: str, name: str, value: Any = None) -> None:
+        """Wysyła komendę; odmowa bramy (offline, warunek stanu, zakres) to błąd z powodem po polsku."""
+        reply = await self.api.command(sn, name, value)
+        result = reply.get("wynik") or {}
+        if result.get("status") == "odrzucono":
+            raise HomeAssistantError(result.get("komunikat") or "Urządzenie odrzuciło komendę.")
+
+    async def async_set_hardware(self, sn: str, key: str, value: Any) -> None:
+        saved = await self.api.set_hardware(sn, key, value)
+        self.hardware.setdefault(sn, {})[key] = saved
+        self.async_update_listeners()
