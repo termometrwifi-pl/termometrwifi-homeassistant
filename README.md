@@ -1,51 +1,61 @@
-# TermometrWifi - integracja Home Assistant
+# TermometrWifi dla Home Assistant
 
-Sztuki z konta TermometrWifi (wędzarnie, termometry, sterowniki kolumn) jako urządzenia w Home Assistant: odczyty,
-nastawy, przyciski, alarmy. Zmiany widać od razu (strumień zdarzeń, bez odpytywania), a sterowanie przechodzi przez
-te same reguły co w aplikacji.
+Twoje urządzenia TermometrWifi (wędzarnie, termometry, sterowniki kolumn) jako urządzenia w Home Assistant: odczyty,
+ustawienia i przyciski, tak jak w aplikacji. Zmiany widać od razu, bez czekania na odświeżenie.
+
+## Co dostajesz
+
+- **Odczyty na żywo** - temperatury, moc, czasy, etap programu, ciśnienie, łączność urządzenia.
+- **Sterowanie** - cele temperatur, dym, wentylatory, światło, program, timer, start/stop, następna faza, pauza.
+- **Alarmy** - potwierdzasz jednym przyciskiem; alarmy i koniec przebiegu możesz wykorzystać w automatyzacjach.
+- **Pogoda z Twoich czujników** - temperatura, wilgotność, wiatr i ciśnienie z Home Assistant trafiają do trwającego
+  wędzenia, żeby aplikacja i analiza miały dokładne dane.
+- **Wsad** - usługa `termometrwifi.set_load` ustawia masę, liczbę sztuk, rodzaj wyrobu i zdjęcie wsadu.
+
+Nowe urządzenia i nowe funkcje z aplikacji pojawiają się w Home Assistant same, bez aktualizacji integracji.
 
 ## Wymagania
 
-- Home Assistant 2024.11 lub nowszy
-- Konto na [app.termometrwifi.pl](https://app.termometrwifi.pl) z co najmniej jedną sztuką
-- Adres zewnętrzny Home Assistant albo [My Home Assistant](https://my.home-assistant.io) (powrót po logowaniu)
+- Home Assistant 2024.11 lub nowszy,
+- konto na [app.termometrwifi.pl](https://app.termometrwifi.pl) z co najmniej jednym urządzeniem,
+- dostęp do Home Assistant przez adres zewnętrzny albo [My Home Assistant](https://my.home-assistant.io).
 
-## Instalacja (HACS)
+## Instalacja
 
-HACS → Integracje → menu ⋮ → *Własne repozytoria* → `https://github.com/termometrwifi-pl/termometrwifi-homeassistant`
-(kategoria *Integracja*) → zainstaluj *TermometrWifi* i zrestartuj Home Assistant.
+1. HACS → **Integracje** → menu ⋮ → **Własne repozytoria**.
+2. Dodaj `https://github.com/termometrwifi-pl/termometrwifi-homeassistant` (kategoria *Integracja*).
+3. Zainstaluj **TermometrWifi** i zrestartuj Home Assistant.
+4. **Ustawienia → Urządzenia i usługi → Dodaj integrację → TermometrWifi**. Otworzy się aplikacja TermometrWifi: zaloguj się
+   i kliknij **Zezwól**.
 
-Aktualizacja z wersji 1.x: HACS pokaże ją jako zwykłą aktualizację. Po restarcie integracja poprosi o ponowne
-zalogowanie (klucze API z wersji 1.x już nie działają).
+### Aktualizacja z wersji 1.x
 
-## Konfiguracja
+Zaktualizuj w HACS jak każdą integrację i zrestartuj Home Assistant. Integracja poprosi o ponowne zalogowanie
+(klucze API z wersji 1.x już nie działają). Karty Lovelace z wersji 1.x zostały usunięte, a encje powstają od nowa.
+Zobacz [CHANGELOG](CHANGELOG.md).
 
-*Ustawienia → Urządzenia i usługi → Dodaj integrację → TermometrWifi*. Otworzy się aplikacja TermometrWifi: zaloguj się
-i wybierz *Zezwól*. Zgodę cofniesz w aplikacji: *Ustawienia → Zalogowane urządzenia* (wpis „HA”).
+## Jak to jest ułożone
 
-## Co powstaje
+Każde urządzenie ma w Home Assistant kilka grup:
 
-Encje powstają z opisu linii pobieranego z serwera, więc nowa linia albo nowe pole w aplikacji pojawia się w Home Assistant
-bez aktualizacji integracji.
+- **Sterowanie i Czujniki** - to, czego używasz na co dzień (cele, wyjścia, światło, program, start/stop).
+- **Konfiguracja** - rzadko zmieniane ustawienia: kalibracje, program własny, opcje sterownika, restart.
+- **Diagnostyka** - odczyty techniczne (sygnał WiFi, czasy pracy, wyjścia).
 
-| Encja | Źródło |
-|---|---|
-| Czujnik, czujnik binarny | pola widoku (temperatury, moc, czasy, flagi, alarmy kanałów), stan procesu, łączność |
-| Liczba, przełącznik, lista, tekst | nastawy (cele temperatur, moc wyjść, progi alarmów, kalibracje, program) |
-| Przycisk | akcje (start, stop, następna faza, restart); akcja z listą wartości = przycisk na każdą |
-| Liczba, lista (konfiguracja) | parametry sprzętu (moc grzałek, pojemność komory) |
-
-Restart i resety to encje w kategorii *Konfiguracja*; **reset WiFi i reset fabryczny są domyślnie wyłączone** - włącz je
-w rejestrze encji, jeśli ich potrzebujesz. Sterowanie działa tylko na sztuce osiągalnej (online); odmowę urządzenia
-(np. „zmiana tylko w trybie MANUAL”) widać jako komunikat błędu.
+Reset WiFi i reset fabryczny są domyślnie wyłączone - włączysz je w rejestrze encji, jeśli ich potrzebujesz.
+Gdy urządzenie jest offline, jego odczyty i sterowanie są niedostępne; pokazuje to encja **Łączność**.
 
 ## Pogoda z czujników
 
-*Konfiguruj* przy integracji: wskaż czujniki temperatury, wilgotności, wiatru i ciśnienia. Ich wartości (z automatycznym
-przeliczeniem jednostek) trafiają co 10 minut do trwających przebiegów wędzenia zamiast pogody z internetu.
+Przy integracji kliknij **Konfiguruj** i wskaż czujniki temperatury, wilgotności, wiatru i ciśnienia. Wartości są wysyłane
+co 10 minut do trwających przebiegów wędzenia (jednostki przeliczają się automatycznie).
 
-## Zdarzenia i usługi
+## Odłączenie
 
-- Zdarzenia magistrali: `termometrwifi_zdarzenie` (alarmy, początek i koniec przebiegu; pola `sn`, `rodzaj`, `ts`, `dane`)
-  oraz `termometrwifi_wynik` (wynik komendy). Użyj ich w automatyzacjach, np. do powiadomień o alarmie.
-- Usługa `termometrwifi.set_load`: masa, liczba sztuk, rodzaj wyrobu i zdjęcie wsadu trwającego przebiegu.
+Dostęp możesz cofnąć w aplikacji TermometrWifi: **Ustawienia → Zalogowane urządzenia** (wpis „HA”), a potem usunąć
+integrację w Home Assistant.
+
+## Problemy
+
+Napisz w [Issues](https://github.com/termometrwifi-pl/termometrwifi-homeassistant/issues): podaj wersję Home Assistant,
+model urządzenia i co widzisz w dzienniku (*Ustawienia → System → Dzienniki*, szukaj „termometrwifi”).
