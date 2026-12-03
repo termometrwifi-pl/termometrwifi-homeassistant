@@ -27,6 +27,7 @@ LINE = {
         {"klucz": "ch1_alarm", "nazwa": "Alarm kanału 1", "rodzaj": "flaga"},
         {"klucz": "praca", "nazwa": "Stan pracy", "rodzaj": "lista", "wartosci": ["koniec", "praca", "stop"]},
         {"klucz": "rssi", "nazwa": "Sygnał WiFi", "jednostka": "dBm", "rodzaj": "liczba"},
+        {"klucz": "alarm", "nazwa": "Kod alarmu", "rodzaj": "liczba"},
     ],
     "nastawy": [
         {"klucz": "TDM", "nazwa": "Cel komory", "jednostka": "°C", "rodzaj": "liczba", "min": 0, "max": 100,
@@ -40,6 +41,10 @@ LINE = {
     "akcje": [
         {"klucz": "start", "nazwa": "Start", "poziom": "sterowanie"},
         {"klucz": "przedluz", "nazwa": "Przedłuż", "wartosci": ["15", "30"], "poziom": "sterowanie"},
+        {"klucz": "potwierdz", "nazwa": "Potwierdź alarm", "wartosci": ["40", "42"], "z_pola": "alarm",
+         "poziom": "sterowanie"},
+        {"klucz": "pauza", "nazwa": "Pauza", "wartosci": ["0", "1"], "poziom": "sterowanie",
+         "etykiety": {"1": "Pauza", "0": "Wznów po pauzie"}},
         {"klucz": "reset", "nazwa": "Restart urządzenia", "poziom": "restart"},
         {"klucz": "fabryczne", "nazwa": "Reset fabryczny", "poziom": "niszczaca"},
     ],
@@ -55,7 +60,7 @@ VIEW = {
     "presence": {"status": "online"},
     "fw": "2.2.21",
     "state": "MANUAL",
-    "fields": {"chamber": 63.5, "heater": True, "ch1_alarm": False, "praca": "stop", "rssi": -61},
+    "fields": {"chamber": 63.5, "heater": True, "ch1_alarm": False, "praca": "stop", "rssi": -61, "alarm": 0},
     "settings": {"TDM": 70, "LED": False, "PROG": "MANUAL", "proces": 1, "Czas": "00:30", "lang": "PL"},
 }
 

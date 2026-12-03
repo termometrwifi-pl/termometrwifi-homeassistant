@@ -94,6 +94,34 @@ async def test_rejected_command_raises_with_reason(hass: HomeAssistant, entry: M
         )
 
 
+async def test_labels_for_action_values(hass: HomeAssistant, entry: MockConfigEntry, api: dict) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(entity_id(hass, "button", "akcja_pauza_0")).attributes["friendly_name"].endswith("Wznów po pauzie")
+    assert hass.states.get(entity_id(hass, "button", "akcja_pauza_1")).attributes["friendly_name"].endswith("Pauza")
+
+
+async def test_confirm_alarm_is_single_button_unavailable_without_alarm(
+    hass: HomeAssistant, entry: MockConfigEntry, api: dict
+) -> None:
+    await setup(hass, entry)
+    assert hass.states.get(entity_id(hass, "button", "akcja_potwierdz")).state == "unavailable"  # alarm = 0
+    assert er.async_get(hass).async_get_entity_id("button", "termometrwifi", f"{SN}_akcja_potwierdz_42") is None
+
+
+@pytest.mark.parametrize(
+    "stream_events",
+    [[("widok", "5-2", {"sn": SN, "widok": {**VIEW, "fields": {**VIEW["fields"], "alarm": 42.0}}})]],
+)
+async def test_confirm_alarm_sends_active_code(
+    hass: HomeAssistant, entry: MockConfigEntry, api: dict, stream_events: list
+) -> None:
+    await setup(hass, entry)
+    button = entity_id(hass, "button", "akcja_potwierdz")
+    assert hass.states.get(button).state != "unavailable"
+    await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True)
+    api["command"].assert_awaited_with(SN, "potwierdz", "42")
+
+
 @pytest.mark.parametrize(
     "stream_events",
     [[("widok", "5-1", {"sn": SN, "widok": {**VIEW, "fields": {**VIEW["fields"], "chamber": 71.0}}})]],
